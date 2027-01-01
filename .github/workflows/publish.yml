@@ -1,0 +1,30 @@
+name: Publish signed Android build
+on:
+  push:
+    branches: [publish-1.7]
+permissions: { contents: read }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Restore the tested release and validate signature
+        run: |
+          set -euo pipefail
+          python3 tools/prepare_fonts.py
+          python3 release/reassemble.py . 61e9b88d89a6c2cf917cd89c8dc1a995eb4e5ac11cd6703ab857cd873d321e6d
+          sha256sum -c SHA256SUMS
+          t="$(ls -d "$ANDROID_HOME"/build-tools/35* | tail -1)"
+          "$t/apksigner" verify --verbose --print-certs Mithaq-1.7.apk > cert.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: 5f1e39d695b77afbecbe6ca5b3e5747566c723bf8b8809960f620979ca0e428f' cert.txt
+          "$t/aapt2" dump badging Mithaq-1.7.apk > manifest.txt
+          grep -F "package: name='sy.mithaq.app' versionCode='9' versionName='1.7'" manifest.txt
+      - name: Publish APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.7 --target 43831cb0b603d8a33545f58021137be8acdfeca4 --title "ميثاق ١٫٧ | الذكر المستمر والفقاعة" --notes-file release/notes.md Mithaq-1.7.apk SHA256SUMS
