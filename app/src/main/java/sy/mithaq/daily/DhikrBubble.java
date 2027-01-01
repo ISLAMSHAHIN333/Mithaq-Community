@@ -222,6 +222,10 @@ public final class DhikrBubble extends Service {
     private boolean overTrash(){
         return Math.hypot(lp.x+lp.width/2f-width/2f,lp.y+lp.height/2f-(height-dp(57)))<dp(50);
     }
+    private void moveTo(float x,float y){
+        lp.x=DhikrLedger.clamp(startX+Math.round(x-downX),width-lp.width);
+        lp.y=DhikrLedger.clamp(startY+Math.round(y-downY),height-lp.height);
+    }
     private boolean touch(View v,MotionEvent e){
         float x=e.getRawX(),y=e.getRawY();
         switch(e.getActionMasked()){
@@ -235,13 +239,15 @@ public final class DhikrBubble extends Service {
                     try{wm.addView(trash,trashLp);}catch(RuntimeException ignored){trash=null;}
                 }
                 if(dragging){
-                    lp.x=DhikrLedger.clamp(startX+Math.round(x-downX),width-lp.width);
-                    lp.y=DhikrLedger.clamp(startY+Math.round(y-downY),height-lp.height);
+                    moveTo(x,y);
                     wm.updateViewLayout(root,lp);
                     if(trash!=null)trash.setBackground(shape(overTrash()?0xffaa3333:GREEN,0));
                 }return true;
             case MotionEvent.ACTION_UP:
-                if(!dragging){v.performClick();return true;}
+                // The last MOVE can be coalesced or missing under load. UP has
+                // the actual drop point even when a frame was skipped.
+                if(!dragging&&Math.hypot(x-downX,y-downY)<=slop){v.performClick();return true;}
+                moveTo(x,y);
                 dragging=false;
                 if(trash!=null&&overTrash()){finish(true);return true;}
                 removeTrash();

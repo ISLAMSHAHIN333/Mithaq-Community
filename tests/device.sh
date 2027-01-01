@@ -296,35 +296,94 @@ fi
 if part bubble; then
  section 'floating counter in an isolated emulator'
  state 1 false '<string name="continuous">{"title":"Test","text":"Test","count":37}</string>'
- old_services=$(sh settings get secure enabled_accessibility_services | tr -d '\r')
- old_state=$(sh settings get secure accessibility_enabled | tr -d '\r')
- sh settings put secure enabled_accessibility_services "$P/sy.mithaq.daily.DhikrKeys"
- sh settings put secure accessibility_enabled 1
  launch
  check 'reminder service ready' service
  tap 'استئناف الفقاعة' || bad=1
  check 'bubble started' note 26
+ old_services=$(sh settings get secure enabled_accessibility_services | tr -d '\r')
+ old_state=$(sh settings get secure accessibility_enabled | tr -d '\r')
+ sh settings put secure enabled_accessibility_services "$P/sy.mithaq.daily.DhikrKeys"
+ sh settings put secure accessibility_enabled 1
  sh input keyevent KEYCODE_HOME
- sleep 3
+ sleep 12
  sh screencap -p > "$O/bubble.png"
  bubblecount(){ pref continuous | grep -Eq "count(&quot;|\\\"):$1[},]"; }
- sh input keyevent KEYCODE_VOLUME_UP
- WAIT=8 check 'other app short press' bubblecount 38
- sh input keyevent --longpress KEYCODE_VOLUME_DOWN
- sleep 2
+ # InputManager's injected key events can bypass the accessibility filter.
+ # Use the emulator's keyboard and its normal input-reader path. This script
+ # runs on disposable rooted AVDs only, never on a user's device.
+ sh dumpsys accessibility > "$O/accessibility.txt"
+ sh dumpsys input > "$O/input.txt"
+ sh getevent -pl > "$O/buttons.txt" </dev/null &
+ reader=$!; sleep 2; kill "$reader" 2>/dev/null || true
+ keyboard=$(awk '/^add device/{dev=$NF} /KEY_VOLUMEUP/{print dev;exit}' "$O/buttons.txt" | tr -d '\r')
+ echo "volume keyboard: $keyboard"
+ grep -iE 'dhikrkeys|filterkey|filter_key|inputfilterenabled' "$O"/{accessibility,input}.txt | cut -c1-260 | head -15
+ # The 64-bit test AVD can take over a second to spawn four sendevent
+ # processes. Use one write for a tap, two timed writes for a hold.
+ python3 - "$O" <<'PY'
+from pathlib import Path
+import struct,sys
+for key in (114,115):
+    def packet(state):
+        return struct.pack('<qqHHi',0,0,1,key,state)+bytes(24)
+    for suffix,events in [('press',packet(1)),('release',packet(0)),('tap',packet(1)+packet(0))]:
+        (Path(sys.argv[1])/f'{key}.{suffix}').write_bytes(events)
+PY
+ adb push "$O"/11{4,5}.{press,release,tap} /data/local/tmp/ >/dev/null
+ button(){
+   local n=$1 delay=$2
+   if [[ $keyboard =~ ^/dev/input/event[0-9]+$ ]];then
+     if [ "$delay" = 0.06 ]; then
+       sh "cat /data/local/tmp/$n.tap > $keyboard"
+     else
+       sh "cat /data/local/tmp/$n.press > $keyboard; sleep $delay; cat /data/local/tmp/$n.release > $keyboard"
+     fi
+   else
+     adb emu event send "1:$n:1" "0:0:0"; sleep "$delay"; adb emu event send "1:$n:0" "0:0:0"
+   fi
+   sleep 1
+   pref continuous
+ }
+ button 115 0.06
+ WAIT=5 check 'other app short press' bubblecount 38
+ button 114 0.85
  WAIT=2 check 'hold never counts' bubblecount 38
- sh input keyevent KEYCODE_VOLUME_DOWN
- WAIT=6 check 'short press both directions' bubblecount 39
+ button 114 0.06
+ WAIT=4 check 'short press both directions' bubblecount 39
  sh input keyevent KEYCODE_SLEEP
  sleep 2
- sh input keyevent KEYCODE_VOLUME_UP
- sleep 1
+ button 115 0.06
  WAIT=2 check 'locked screen never counts' bubblecount 39
- unlock; launch; sleep 2
+ unlock; sleep 2
+ sh screencap -p > "$O/before-drag.png"
+ # Locate the green disc by its light gold edge and move it on the home screen.
+ xy=$(python3 - "$O/before-drag.png" <<'PY'
+import sys
+from PIL import Image
+im=Image.open(sys.argv[1]).convert("RGB")
+w,h=im.size
+hits=[(x,y) for x in range(int(.86*w),int(.97*w)) for y in range(int(.30*h),int(.48*h)) if sum(abs(i-j) for i,j in zip(im.getpixel((x,y)),(0,56,49)))<34]
+if hits:print(*(sum(q)//len(hits) for q in zip(*hits)),w//2,h//2)
+PY
+ )
+ if [ -n "$xy" ]; then
+   sh input swipe $xy 900; sleep 3; pref bubbleX; pref bubbleY
+   pref bubbleX | grep -Eq '>[45][0-9]{3}<' && echo 'PASS drag saved' || { echo 'FAIL drag'; bad=1; }
+   read -r _ _ x y <<<"$xy"
+   sh input tap "$x" "$y"; sleep 2; sh screencap -p > "$O/panel.png"
+   # Close the panel via its action using relative coordinates.
+   density=$(sh wm density | awk 'END{print $NF}' | tr -d '\r')
+   sh input tap "$x" "$((y + 32*density/160))"; sleep 1
+   WAIT=3 check 'touch count' bubblecount 40
+   sh input tap "$((x + 96*density/160))" "$((y + 88*density/160))"; sleep 1
+ else
+   echo 'FAIL expected bubble after screen unlock';bad=1
+ fi
+ launch; sleep 2
  tap 'حفظ وإخفاء' || bad=1
  check 'bubble paused' nonote 26
- sh input keyevent KEYCODE_VOLUME_DOWN; sleep 1
- WAIT=2 check 'no count after pause' bubblecount 39
+ button 114 0.06
+ WAIT=2 check 'no count after pause' bubblecount 40
  sh settings put secure enabled_accessibility_services "$old_services"
  sh settings put secure accessibility_enabled "$old_state"
 fi
