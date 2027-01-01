@@ -33,3 +33,17 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+
+# Keep signing material and local files private
+*.idsig
+*.p12
+*.pfx
+*.pem
+sign.pass
+.env
+__pycache__/
+device-out/
+
+# Prepared with tools/prepare_fonts.py
+/app/src/main/assets/qpc/

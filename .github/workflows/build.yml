@@ -1,0 +1,40 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: python3 tools/prepare_fonts.py
+      - name: Rules, interface and mushaf (in parallel)
+        run: |
+          export CHROMIUM="$(command -v google-chrome)"
+          rules(){ mkdir -p build/test && javac -d build/test app/src/main/java/sy/mithaq/daily/Rules.java tests/RulesTest.java && java -cp build/test sy.mithaq.daily.RulesTest; }
+          backup(){ mkdir -p build/backup && curl -fsSL -o build/json.jar https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar && javac -cp build/json.jar -d build/backup app/src/main/java/sy/mithaq/daily/Backup.java tests/BackupTest.java && java -cp build/backup:build/json.jar sy.mithaq.daily.BackupTest || return 1
+            local sdk; sdk="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | tail -1)"; mkdir -p build/store
+            javac -cp "build/json.jar:$sdk" -d build/store app/src/main/java/sy/mithaq/daily/{Backup,Store,SalatTimes,SalatJournal,SalatPlan,DhikrLedger,VolumePress}.java tests/SalatParity.java tests/{Backup,Store,Salat,Bubble}Test.java && java -cp "build/store:build/json.jar:$sdk" sy.mithaq.daily.StoreTest && java -cp "build/store:build/json.jar:$sdk" sy.mithaq.daily.BubbleTest && java -cp "build/store:build/json.jar:$sdk" sy.mithaq.daily.SalatTest && node tests/SalatParity.js | java -cp "build/store:build/json.jar:$sdk" sy.mithaq.daily.SalatParity; }
+          mushaf(){ pip install -q fonttools brotli && python3 tests/CheckMushaf.py; }
+          rules & a=$!; mushaf & b=$!; node tests/CallResumeTest.js & c=$!; node tests/DialTest.js & d=$!; node tests/EdgeTest.js & e=$!
+          backup & f=$!; node tests/DayTest.js & g=$!; node tests/PrayerTest.js & h=$!
+          bad=0; for p in $a $b $c $d $e $f $g $h; do wait $p || bad=1; done; exit $bad
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 17 }
+      - run: python3 tools/prepare_fonts.py
+      - run: ./gradlew --no-daemon assembleDebug lintDebug

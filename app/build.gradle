@@ -1,0 +1,31 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'sy.mithaq.daily'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'sy.mithaq.app' // differs from 1.2, whose signing key is not available
+        minSdk 26
+        targetSdk 35
+        versionCode 9
+        versionName '1.7'
+    }
+    signingConfigs {
+        if (System.getenv('MITHAQ_KEYSTORE')) release {
+            storeFile file(System.getenv('MITHAQ_KEYSTORE')); storeType 'PKCS12'
+            storePassword System.getenv('MITHAQ_PASS'); keyAlias 'local'; keyPassword System.getenv('MITHAQ_PASS')
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.findByName('release') } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+    androidResources { noCompress 'woff2', 'ogg' }
+}
+
+// An incomplete offline reader must not be packaged accidentally.
+tasks.register('checkMushafFonts') {
+    doLast {
+        if ((1..604).any { !file(String.format(Locale.ROOT, 'src/main/assets/qpc/p%03d.woff2', it)).isFile() }) {
+            throw new GradleException('Run python3 tools/prepare_fonts.py at the repository root before building.')
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'checkMushafFonts' }
